@@ -1,0 +1,226 @@
+// GlitchNote.hscript - Ported from Psych Engine Lua to V-Slice HScript
+import flixel.tweens.FlxTween;
+import flixel.tweens.FlxEase;
+import flixel.util.FlxTimer;
+import flixel.FlxG;
+import openfl.filters.ShaderFilter;
+import funkin.graphics.shaders.RuntimePostEffectShader;
+import funkin.play.PlayState;
+
+// Global variables
+var yu:Float = 3.0;
+var n:Bool = true;
+var glitcheffct:Int = 1;
+
+// Shader storage
+var shaders:Map<String, RuntimePostEffectShader> = new Map();
+
+// Timer storage
+var noverTimer:FlxTimer = null;
+var removeTimer:FlxTimer = null;
+var removeShaderTimer:FlxTimer = null;
+var noverLoopCount:Int = 0;
+
+function onCreate(event) {
+    trace('GlitchNote: Script loaded!');
+}
+
+function onSongStart(event) {
+    // Initialize shader objects
+    loadShader('negative');
+    loadShader('INV');
+    loadShader('Glitchy3');
+    loadShader('glitch');
+}
+
+function loadShader(name:String) {
+    try {
+        var shader = new RuntimePostEffectShader('$name');
+        shaders.set(name, shader);
+        trace('GlitchNote: Loaded shader: $name');
+    } catch(e) {
+        trace('GlitchNote: Error loading shader $name: ' + e);
+    }
+}
+
+function onNoteHit(event) {
+    var note = event.note;
+
+    // Only process opponent notes with Glitch Note type
+    if (note == null || note.mustPress) return;
+
+    var noteType = note.noteData.kind;
+    if (noteType != 'Glitch Note' && noteType != 'Second Char Glitch') return;
+
+    // Check if shaders are enabled (V-Slice preference)
+    if (!funkin.save.Save.instance.options.shaders) return;
+
+    var playState = PlayState.instance;
+    if (playState == null) return;
+
+    // Random glitch effect type
+    glitcheffct = FlxG.random.int(1, 3);
+
+    // Camera zoom and angle effect
+    playState.currentCameraZoom += 0.03;
+    FlxTween.tween(playState.camHUD, {angle: yu}, 0.1, {ease: FlxEase.linear});
+    new FlxTimer().start(0.1, function(tmr) {
+        playState.camHUD.angle = 0;
+    });
+    yu = -yu;
+
+    // Apply negative shader to dad and Jake
+    applyNegativeShader();
+
+    // Health check and chaotic loop
+    var health = playState.health;
+    if (health > 0.1) {
+        // Start the chaotic 20x timer loop
+        noverLoopCount = 0;
+        if (noverTimer != null) noverTimer.cancel();
+        noverTimer = new FlxTimer().start(0.01, onNoverTimer, 20);
+
+        // Screen shake effect
+        playState.camGame.shake(0.005, 0.1);
+
+        // Set glitch effect parameters
+        var negativeShader = shaders.get('negative');
+        if (negativeShader != null) {
+            if (glitcheffct == 1) {
+                negativeShader.setFloat('negativity', 2.0);
+            } else if (glitcheffct == 2) {
+                negativeShader.setFloat('negativity', -10.0);
+            }
+        }
+
+        // Schedule shader removal
+        if (removeShaderTimer != null) removeShaderTimer.cancel();
+        removeShaderTimer = new FlxTimer().start(0.07, onRemoveShaderTimer);
+    }
+}
+
+function applyNegativeShader() {
+    var playState = PlayState.instance;
+    if (playState == null || playState.currentStage == null) return;
+
+    var negativeShader = shaders.get('negative');
+    if (negativeShader == null) return;
+
+    negativeShader.setFloat('binaryIntensity', -0.5);
+    negativeShader.setFloat('negativity', 0.0);
+
+    // Apply to opponent (dad)
+    var dad = playState.currentStage.getDad();
+    if (dad != null) {
+        dad.shader = negativeShader;
+    }
+
+    // Apply to stage prop "Jake" if it exists
+    var jake = playState.currentStage.getNamedProp('Jake');
+    if (jake != null) {
+        jake.shader = negativeShader;
+    }
+}
+
+function onNoverTimer(tmr:FlxTimer) {
+    noverLoopCount++;
+
+    // Schedule removal after each iteration
+    if (removeTimer != null) removeTimer.cancel();
+    removeTimer = new FlxTimer().start(0.07, onRemoveTimer);
+
+    var playState = PlayState.instance;
+    if (playState == null || playState.currentStage == null) return;
+
+    var dad = playState.currentStage.getDad();
+    var jake = playState.currentStage.getNamedProp('Jake');
+    var iconP2 = playState.iconP2;
+
+    // Alternate between INV and glitch shaders
+    if (n) {
+        // Apply INV shader
+        var invShader = shaders.get('INV');
+        if (invShader != null) {
+            invShader.setInt('invert', 1);
+
+            if (dad != null) dad.shader = invShader;
+            if (jake != null) jake.shader = invShader;
+            if (iconP2 != null) iconP2.shader = invShader;
+        }
+        n = false;
+    } else {
+        // Apply glitch shaders
+        var glitchShader = shaders.get('glitch');
+        var glitchy3Shader = shaders.get('Glitchy3');
+
+        if (glitchShader != null) {
+            glitchShader.setFloat('binaryIntensity', -0.5);
+
+            if (dad != null) dad.shader = glitchShader;
+            if (jake != null) jake.shader = glitchShader;
+        }
+
+        if (glitchy3Shader != null && iconP2 != null) {
+            glitchy3Shader.setFloat('binaryIntensity', -0.5);
+            glitchy3Shader.setFloat('AMT', 0.1);
+            glitchy3Shader.setFloat('SPEED', 0.5);
+            iconP2.shader = glitchy3Shader;
+        }
+        n = true;
+    }
+}
+
+function onRemoveTimer(tmr:FlxTimer) {
+    removeAllShaders();
+}
+
+function onRemoveShaderTimer(tmr:FlxTimer) {
+    var negativeShader = shaders.get('negative');
+    if (negativeShader != null) {
+        negativeShader.setFloat('binaryIntensity', 100.0);
+        negativeShader.setFloat('negativity', 0.0);
+    }
+}
+
+function removeAllShaders() {
+    var playState = PlayState.instance;
+    if (playState == null || playState.currentStage == null) return;
+
+    var dad = playState.currentStage.getDad();
+    var jake = playState.currentStage.getNamedProp('Jake');
+    var iconP2 = playState.iconP2;
+
+    if (dad != null) dad.shader = null;
+    if (jake != null) jake.shader = null;
+    if (iconP2 != null) iconP2.shader = null;
+}
+
+function onUpdate(event) {
+    var elapsed = event.elapsed;
+    var time = Conductor.instance.songPosition / 1000.0; // Convert to seconds
+
+    // Update iTime for all shaders
+    for (shaderName in shaders.keys()) {
+        var shader = shaders.get(shaderName);
+        if (shader != null) {
+            try {
+                shader.setFloat('iTime', time);
+            } catch(e) {
+                // Shader might not have iTime uniform, ignore
+            }
+        }
+    }
+}
+
+function onDestroy(event) {
+    // Clean up timers
+    if (noverTimer != null) noverTimer.cancel();
+    if (removeTimer != null) removeTimer.cancel();
+    if (removeShaderTimer != null) removeShaderTimer.cancel();
+
+    // Remove all shaders
+    removeAllShaders();
+
+    // Clear shader storage
+    shaders.clear();
+}
